@@ -66,6 +66,7 @@ export function createPipeline({ db, settings, llm, embedder, allowPrivate = fal
     working: false,
     lastRefresh: null,
     current: null,
+    held: 0,
     llm: { ok: null, error: null, checked: null, limited: false },
     embedPausedUntil: 0,
     started: Date.now(),
@@ -179,6 +180,7 @@ export function createPipeline({ db, settings, llm, embedder, allowPrivate = fal
   async function analyzePending({ limit = Infinity } = {}) {
     let done = 0;
     while (done < limit) {
+      if (state.held) return done;
       const s = settings.all();
       if (!s.model) return done;
       if ((s.provider ?? 'ollama') !== 'ollama' && s.dailyLimit > 0 && analyzedToday(s.provider) >= s.dailyLimit) {
@@ -220,6 +222,16 @@ export function createPipeline({ db, settings, llm, embedder, allowPrivate = fal
     return true;
   }
 
+  async function hold(fn) {
+    state.held++;
+    try {
+      return await fn();
+    } finally {
+      state.held--;
+      if (!state.held) work().catch((err) => log(`kuyruk hatası: ${err.message}`));
+    }
+  }
+
   function requeue(sinceMs) {
     const r = db.prepare("UPDATE articles SET status = 'ready', attempts = 0 WHERE status IN ('done', 'failed') AND COALESCE(published, fetched) > ?").run(Date.now() - sinceMs);
     return Number(r.changes);
@@ -230,6 +242,7 @@ export function createPipeline({ db, settings, llm, embedder, allowPrivate = fal
     const r = db.prepare('DELETE FROM articles WHERE saved = 0 AND fetched < ?').run(now - days * DAY);
     db.prepare('UPDATE sources SET item_count = (SELECT COUNT(*) FROM articles WHERE source_id = sources.id)').run();
     db.prepare('DELETE FROM sessions WHERE expires < ?').run(now);
+    db.prepare('DELETE FROM notes WHERE created < ? OR cluster_id NOT IN (SELECT COALESCE(cluster_id, id) FROM articles)').run(now - days * DAY);
     return Number(r.changes);
   }
 
@@ -239,5 +252,5 @@ export function createPipeline({ db, settings, llm, embedder, allowPrivate = fal
     return out;
   }
 
-  return { state, refreshSource, refreshAll, extractPending, analyzePending, work, requeue, cleanup, queue, sourceById: (id) => st.sourceById.get(id) };
+  return { state, refreshSource, refreshAll, extractPending, analyzePending, work, hold, requeue, cleanup, queue, sourceById: (id) => st.sourceById.get(id) };
 }

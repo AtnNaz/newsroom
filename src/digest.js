@@ -1,5 +1,6 @@
 import { loadAffinity, groupClusters } from './rank.js';
 import { CATEGORIES } from './settings.js';
+import { createWriter } from './writer.js';
 
 const DAY = 24 * 3600_000;
 const LANG_NAME = { tr: 'Turkish (Türkçe)', en: 'English' };
@@ -9,6 +10,10 @@ export function localDay(t = Date.now()) {
   const d = new Date(t);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
+
+const LOCALE = { tr: 'tr-TR', en: 'en-GB' };
+export const spokenDay = (t, language) => new Date(t).toLocaleDateString(LOCALE[language] ?? 'en-GB', { day: 'numeric', month: 'long', year: 'numeric', weekday: 'long' });
+export const FACT_STYLE = 'Write dates the way a newspaper does, for example "24 December", never as 2026-12-24. Keep rumours, leaks, plans and expectations as such; do not report them as done.';
 
 export function minutesOfDay(t = Date.now()) {
   const d = new Date(t);
@@ -89,10 +94,11 @@ export async function buildDigest({ db, settings, llm, now = Date.now(), log = (
   const s = settings.all();
   const groups = groupClusters(digestRows(db, now), loadAffinity(db, now), now);
   const sections = selectStories(groups, s);
+  const writer = createWriter(settings, llm);
   let intro = null;
   if (s.model && sections.length) {
     try {
-      const out = await llm.chatJson({ model: s.model, messages: introMessages(sections, s.language), schema: INTRO_SCHEMA, temperature: 0.4 });
+      const out = await writer.write({ messages: introMessages(sections, s.language), schema: INTRO_SCHEMA, temperature: 0.4 });
       intro = typeof out?.intro === 'string' ? out.intro.replace(/\s+/g, ' ').trim().slice(0, 1200) || null : null;
     } catch (err) {
       log(`giriş paragrafı yazılamadı: ${err.message}`);
@@ -102,7 +108,7 @@ export async function buildDigest({ db, settings, llm, now = Date.now(), log = (
   db.prepare(
     `INSERT INTO digests (day, created, model, intro, sections) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(day) DO UPDATE SET created = excluded.created, model = excluded.model, intro = excluded.intro, sections = excluded.sections`,
-  ).run(day, now, s.model || null, intro, JSON.stringify(sections));
+  ).run(day, now, writer.model || null, intro, JSON.stringify(sections));
   return getDigest(db, day);
 }
 

@@ -67,6 +67,31 @@ CREATE TABLE IF NOT EXISTS digests (
   emailed_at INTEGER,
   email_error TEXT
 );
+CREATE TABLE IF NOT EXISTS weeklies (
+  day TEXT PRIMARY KEY,
+  created INTEGER NOT NULL,
+  model TEXT,
+  intro TEXT,
+  sections TEXT NOT NULL,
+  events INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS notes (
+  cluster_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  model TEXT,
+  signature TEXT NOT NULL,
+  data TEXT NOT NULL,
+  PRIMARY KEY (cluster_id, kind)
+);
+CREATE TABLE IF NOT EXISTS questions (
+  id INTEGER PRIMARY KEY,
+  asked INTEGER NOT NULL,
+  question TEXT NOT NULL,
+  days INTEGER NOT NULL DEFAULT 0,
+  model TEXT,
+  result TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

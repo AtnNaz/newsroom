@@ -9,6 +9,11 @@ Geliştirici: [Ali Toprak Naz](https://github.com/AtnNaz) · Lisans: [PolyForm N
 - **Bugün:** günün özeti gazete düzeninde; modelin yazdığı kısa bir giriş paragrafı, ardından konulara göre bölümlenmiş en önemli olaylar. Önceki günlerin özetleri arşivde kalır.
 - **Akış:** son haberler önem sırasına ya da yeniliğe göre; konuya göre süzme ve arama. Aynı olayı veren kaynaklar tek kartta "3 kaynak" olarak görünür.
 - **Okuyucu:** çevrilmiş başlık, özet, etiketler, sayfadan çıkarılmış tam metin, olayı veren diğer kaynaklar ve haberin neden üstte olduğu (ilgi puanı, konu tercihi, kaynak sayısı, yaş).
+- **Hafta:** her hafta seçtiğiniz gün, son yedi günün olaylarını konu konu anlatan bir dosya hazırlanır. Günlere yayılan bir olayın gelişmeleri tek başlıkta toplanır; önceki haftalar arşivde kalır.
+- **Gündem:** en çok konuşulan kişi, şirket ve konular; önceki güne ya da haftaya göre yükselenler, en çok kaynağın yazdığı olaylar. Yapay zekâ çağırmaz, haberlerin etiketlerinden anında hesaplanır.
+- **Olayın gelişimi:** bir haberin öncesi ve sonrası zaman çizelgesinde sıralanır. İsterseniz model olayı baştan bugüne özetler ve kaynakları karşılaştırır: hepsinin söylediği, yalnızca birinde olan ve çelişen bilgiler.
+- **Haberlere sor:** sorunuz biriken haberlerde aranır, cevap yalnızca bulunan haberlerden yazılır. Her cümle dayandığı haberi gösterir; kaynağı olmayan cümle cevaba alınmaz, haberlerde cevap yoksa öyle söylenir.
+- **Manşet paylaşımı (varsayılan kapalı):** en önemli 5 haberin başlığı ve kaynağı `/api/headlines` adresinden giriş yapmadan okunabilir; ana sayfa ya da ekran panosu için.
 - **Öğrenen sıralama:** ▲ / ▼ ile verdiğiniz geri bildirim ve kaydettiğiniz haberler, ilgili konu ve kaynakları sonraki sıralamalarda öne çıkarır ya da geri plana atar.
 - **E-posta:** günlük özet istediğiniz saatte SMTP ile gönderilir (STARTTLS / TLS, tek dosyalık sade HTML).
 - **Kaynaklar:** besleme adresi ya da yalnızca sitenin ana sayfası yeterli, besleme kendiliğinden bulunur. OPML içe/dışa aktarma. Kısa giriş veren beslemelerde haberin tam metni sayfadan çıkarılır.
@@ -125,6 +130,8 @@ Her haber bir kez analiz edilir; günde birkaç yüz haber için orta sınıf bi
 ```bash
 ollama pull bge-m3
 ```
+
+İsteğe bağlı **yazı modeli** günlük özetin girişini, soruların cevaplarını, kaynak karşılaştırmalarını ve haftalık dosyayı yazar. Haberleri tek tek hızlı bir model (3-4B) işlerken burada daha büyük bir model (ör. 12B) seçmek, hem kuyruğu kısa tutar hem metinleri belirgin biçimde iyileştirir. Yazı modeli çalışırken haber işleme bekler; seçilmezse ya da bulunamazsa haber modeli kullanılır.
 
 Benzerlik modeli işlemcide çalıştırılır (kısa bir metin için ~0,15 sn). Böylece ekran kartının belleği analiz modeline kalır; iki model 8 GB'lık bir kartta birbirini sürekli çıkarıp yeniden yüklemez.
 

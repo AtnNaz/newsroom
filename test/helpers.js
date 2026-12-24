@@ -53,6 +53,13 @@ export async function fakeOllama({ models = ['test-model:7b', 'embed-model'] } =
       if (!models.includes(body.model)) return json({ error: 'model not found' }, 404);
       const user = body.messages.at(-1).content;
       if (body.format?.properties?.intro) return json({ message: { content: JSON.stringify({ intro: 'Günün öne çıkan gelişmeleri.' }) } });
+      const props = body.format?.properties ?? {};
+      const reply = (o) => json({ message: { content: JSON.stringify(o) } });
+      calls.last = body;
+      if (props.found) return reply({ found: true, answer: [{ text: 'İlk cümle. [1]', sources: [1, 99] }, { text: 'Kaynaksız cümle.', sources: [] }] });
+      if (props.background) return reply({ background: 'Olay böyle başladı.', latest: 'Son durum bu.' });
+      if (props.common) return reply({ common: ['Ortak bilgi'], sources: [{ number: 1, angle: 'Birinci bakış', only: ['Tek bilgi'] }, { number: 2, angle: 'İkinci bakış', only: [] }, { number: 7, angle: 'Olmayan', only: [] }], conflicts: [] });
+      if (props.text) return reply({ text: 'Haftanın bölümü.' });
       const title = /Original title: (.*)/.exec(user)?.[1] ?? '';
       const ai = /yapay zeka/i.test(title);
       const keys = Object.keys(body.format.properties.interests?.properties ?? {});

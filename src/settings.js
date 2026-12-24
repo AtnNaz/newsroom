@@ -3,7 +3,7 @@ import { PROVIDERS } from '../public/providers.js';
 export const CATEGORIES = ['ai', 'tech', 'software', 'hardware', 'science', 'space', 'security', 'games', 'business', 'economy', 'politics', 'world', 'turkey', 'health', 'sports', 'culture', 'auto', 'other'];
 export const LANGUAGES = ['tr', 'en'];
 export const FETCH_MINUTES = [15, 30, 60, 120, 240];
-export const RETENTION_DAYS = [7, 14, 30, 60, 90];
+export const RETENTION_DAYS = [7, 14, 30, 60, 90, 180, 365];
 
 export const DEFAULT_SETTINGS = {
   language: 'tr',
@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS = {
   apiKeys: {},
   dailyLimit: 500,
   model: '',
+  writerModel: '',
   embedModel: '',
   embedOnGpu: false,
   fetchMinutes: 30,
@@ -20,6 +21,9 @@ export const DEFAULT_SETTINGS = {
   digestEnabled: true,
   digestTime: '07:00',
   digestSize: 15,
+  weeklyEnabled: true,
+  weeklyDay: 0,
+  publicHeadlines: false,
   minRelevance: 30,
   email: { enabled: false, host: '', port: 587, security: 'starttls', user: '', pass: '', from: '', to: '' },
 };
@@ -78,6 +82,7 @@ export function validateSettings(input, current = DEFAULT_SETTINGS) {
         Number.isInteger(v) && v >= 0 && v <= 100_000 ? (value[k] = v) : errors.push(k);
         break;
       case 'model':
+      case 'writerModel':
       case 'embedModel':
         v === '' || (typeof v === 'string' && MODEL.test(v)) ? (value[k] = v) : errors.push(k);
         break;
@@ -89,10 +94,15 @@ export function validateSettings(input, current = DEFAULT_SETTINGS) {
         break;
       case 'embedOnGpu':
       case 'digestEnabled':
+      case 'weeklyEnabled':
+      case 'publicHeadlines':
         typeof v === 'boolean' ? (value[k] = v) : errors.push(k);
         break;
       case 'digestTime':
         typeof v === 'string' && TIME.test(v) ? (value[k] = v) : errors.push(k);
+        break;
+      case 'weeklyDay':
+        Number.isInteger(v) && v >= 0 && v <= 6 ? (value[k] = v) : errors.push(k);
         break;
       case 'digestSize':
         Number.isInteger(v) && v >= 5 && v <= 40 ? (value[k] = v) : errors.push(k);

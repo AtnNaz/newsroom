@@ -7,6 +7,9 @@ import { createPipeline } from './pipeline.js';
 import { createAuth } from './auth.js';
 import { buildDigest, getDigest, localDay, minutesOfDay, parseTime, markEmailed } from './digest.js';
 import { emailDigest } from './mail.js';
+import { buildWeekly, weeklyDue } from './weekly.js';
+import { writeNote } from './notes.js';
+import { askNews } from './ask.js';
 import { errorCode } from './http.js';
 
 const TICK_MS = 30_000;
@@ -29,12 +32,12 @@ export function createApp(config, { log = (m) => console.log(m), fetchImpl } = {
   const auth = createAuth({ db, config });
   const net = { allowPrivate: config.allowPrivateNetworks };
 
-  const sched = { timer: null, ticking: false, digestBusy: false, lastCleanup: 0 };
+  const sched = { timer: null, ticking: false, digestBusy: false, weeklyBusy: false, weeklyRetryAt: 0, askBusy: false, lastCleanup: 0 };
 
   async function makeDigest({ email = true, now = Date.now() } = {}) {
     sched.digestBusy = true;
     try {
-      const digest = await buildDigest({ db, settings, llm: llm(), now, log });
+      const digest = await pipeline.hold(() => buildDigest({ db, settings, llm: llm(), now, log }));
       if (email && settings.get('email').enabled) await sendDigest(digest.day);
       return getDigest(db, digest.day);
     } finally {
@@ -56,6 +59,31 @@ export function createApp(config, { log = (m) => console.log(m), fetchImpl } = {
     }
   }
 
+  async function makeWeekly({ now = Date.now() } = {}) {
+    if (sched.weeklyBusy) return null;
+    sched.weeklyBusy = true;
+    try {
+      return await pipeline.hold(() => buildWeekly({ db, settings, llm: llm(), now, log }));
+    } finally {
+      sched.weeklyBusy = false;
+    }
+  }
+
+  async function oneAtATime(fn) {
+    if (sched.askBusy) throw Object.assign(new Error('busy'), { code: 'busy' });
+    sched.askBusy = true;
+    try {
+      return await pipeline.hold(fn);
+    } catch (err) {
+      throw Object.assign(new Error(err.message), { code: errorCode(err), detail: err.detail });
+    } finally {
+      sched.askBusy = false;
+    }
+  }
+
+  const ask = (question, days) => oneAtATime(() => askNews({ db, settings, llm: llm(), embedder: local, question, days, log }));
+  const note = (articleId, kind) => oneAtATime(() => writeNote({ db, settings, llm: llm(), articleId, kind }));
+
   function digestDue(now) {
     const s = settings.all();
     if (!s.digestEnabled || sched.digestBusy) return false;
@@ -75,6 +103,10 @@ export function createApp(config, { log = (m) => console.log(m), fetchImpl } = {
       if (!pipeline.state.lastRefresh || now - pipeline.state.lastRefresh >= every) await pipeline.refreshAll();
       pipeline.work().catch((err) => log(`kuyruk hatası: ${err.message}`));
       if (digestDue(now)) await makeDigest({ now }).catch((err) => log(`özet hazırlanamadı: ${err.message}`));
+      if (!sched.weeklyBusy && now >= sched.weeklyRetryAt && !digestDue(now) && weeklyDue(db, settings.all(), now)) {
+        sched.weeklyRetryAt = now + 3600_000;
+        makeWeekly({ now }).catch((err) => log(`haftalık dosya hazırlanamadı: ${err.message}`));
+      }
       if (now - sched.lastCleanup > 6 * 3600_000) {
         sched.lastCleanup = now;
         const removed = pipeline.cleanup(now);
@@ -99,6 +131,10 @@ export function createApp(config, { log = (m) => console.log(m), fetchImpl } = {
     net,
     makeDigest,
     sendDigest,
+    makeWeekly,
+    weeklyBusy: () => sched.weeklyBusy,
+    ask,
+    note,
     tick,
     nextRefresh: () => (pipeline.state.lastRefresh ? pipeline.state.lastRefresh + settings.get('fetchMinutes') * 60_000 : null),
     start() {

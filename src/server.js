@@ -5,7 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { COOKIE } from './auth.js';
 import { validateSettings, publicSettings, CATEGORIES } from './settings.js';
 import { loadAffinity, groupClusters, scoreParts } from './rank.js';
-import { getDigest, listDigests, localDay } from './digest.js';
+import { digestRows, getDigest, listDigests, localDay } from './digest.js';
+import { buildTrends } from './stories.js';
+import { getEvent } from './notes.js';
+import { listQuestions } from './ask.js';
+import { getWeekly, listWeeklies } from './weekly.js';
 import { addSource, exportOpml, importOpml, SUGGESTIONS } from './sources.js';
 import { sendTestEmail } from './mail.js';
 import { errorCode } from './http.js';
@@ -53,7 +57,7 @@ const cookies = (req) => Object.fromEntries((req.headers.cookie ?? '').split(';'
 
 function loadStatic() {
   const files = new Map();
-  for (const name of ['index.html', 'app.js', 'i18n.js', 'providers.js', 'style.css', 'favicon.svg', 'manifest.webmanifest']) {
+  for (const name of ['index.html', 'app.js', 'i18n.js', 'providers.js', 'discover.js', 'style.css', 'favicon.svg', 'manifest.webmanifest']) {
     const p = path.join(PUBLIC, name);
     if (!existsSync(p)) continue;
     const body = readFileSync(p);
@@ -122,9 +126,9 @@ export function createServer(app) {
     }
     const text = (q.get('q') ?? '').trim().slice(0, 100);
     if (text) {
-      where.push("(a.title LIKE ? ESCAPE '\\' OR a.title_local LIKE ? ESCAPE '\\' OR a.summary LIKE ? ESCAPE '\\')");
+      where.push("(a.title LIKE ? ESCAPE '\\' OR a.title_local LIKE ? ESCAPE '\\' OR a.summary LIKE ? ESCAPE '\\' OR a.tags LIKE ? ESCAPE '\\')");
       const like = `%${text.replace(/[\\%_]/g, '\\$&')}%`;
-      args.push(like, like, like);
+      args.push(like, like, like, like);
     }
     const rows = db.prepare(`SELECT ${ARTICLE_COLS} FROM articles a JOIN sources s ON s.id = a.source_id WHERE ${where.join(' AND ')} ORDER BY COALESCE(a.published, a.fetched) DESC LIMIT 2000`).all(...args);
     const affinity = loadAffinity(db, now);
@@ -162,6 +166,21 @@ export function createServer(app) {
     if ('read' in body) db.prepare('UPDATE articles SET read_at = ? WHERE id = ?').run(body.read ? Date.now() : null, id);
     return { ok: true };
   }
+
+  function headlines() {
+    const now = Date.now();
+    return {
+      items: groupClusters(digestRows(db, now), loadAffinity(db, now), now)
+        .slice(0, 5)
+        .map((g) => ({ id: g.lead.id, title: g.lead.title_local || g.lead.title, source: g.lead.source_title, published: g.lead.published ?? g.lead.fetched })),
+    };
+  }
+
+  const NOTE_STATUS = { busy: 409, not_found: 404, no_model: 422, one_source: 422, question: 422 };
+  const withModel = (promise) =>
+    promise.catch((err) => {
+      throw Object.assign(httpError(NOTE_STATUS[err.code] ?? 502, err.code ?? 'error'), { detail: err.detail });
+    });
 
   function sourcesOut() {
     return db.prepare('SELECT id, url, title, site_url, enabled, full_text, created, last_fetch, last_ok, last_error, item_count FROM sources ORDER BY title COLLATE NOCASE').all().map((s) => ({ ...s, enabled: Boolean(s.enabled), full_text: Boolean(s.full_text) }));
@@ -213,6 +232,47 @@ export function createServer(app) {
           throw httpError(err.code === 'not_found' ? 404 : 502, err.code);
         });
         return { digest: getDigest(db, m[1]) };
+      },
+    ],
+    ['GET', /^\/api\/trends$/, (req, m, q) => buildTrends(db, { days: q.get('days') === '1' ? 1 : 7 })],
+    [
+      'GET',
+      /^\/api\/events\/(\d+)$/,
+      (req, m) => {
+        const event = getEvent(db, Number(m[1]));
+        if (!event) throw httpError(404, 'not_found');
+        return { event };
+      },
+    ],
+    ['POST', /^\/api\/events\/(\d+)\/(story|compare)$/, async (req, m) => (await readJson(req), { event: await withModel(app.note(Number(m[1]), m[2])) })],
+    ['GET', /^\/api\/questions$/, () => ({ items: listQuestions(db) })],
+    [
+      'POST',
+      /^\/api\/questions$/,
+      async (req) => {
+        const body = await readJson(req, 10_000);
+        const days = [0, 1, 7, 30].includes(body.days) ? body.days : 0;
+        return { item: await withModel(app.ask(body.question, days)) };
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/questions\/(\d+)$/,
+      (req, m) => {
+        const r = db.prepare('DELETE FROM questions WHERE id = ?').run(Number(m[1]));
+        if (!r.changes) throw httpError(404, 'not_found');
+        return { ok: true };
+      },
+    ],
+    ['GET', /^\/api\/weeklies$/, () => ({ items: listWeeklies(db), building: app.weeklyBusy() })],
+    ['GET', /^\/api\/weeklies\/(\d{4}-\d{2}-\d{2}|latest)$/, (req, m) => ({ weekly: getWeekly(db, m[1] === 'latest' ? null : m[1]), building: app.weeklyBusy() })],
+    [
+      'POST',
+      /^\/api\/weeklies\/build$/,
+      async (req) => {
+        await readJson(req);
+        app.makeWeekly().catch((err) => console.error(`haftalık dosya hazırlanamadı: ${err.message}`));
+        return { building: true };
       },
     ],
     ['GET', /^\/api\/sources$/, () => ({ items: sourcesOut() })],
@@ -379,6 +439,7 @@ export function createServer(app) {
       auth.logout(token);
       return send(res, 200, { ok: true }, { 'Set-Cookie': `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0` });
     }
+    if (p === '/api/headlines' && req.method === 'GET') return settings.get('publicHeadlines') || authed ? send(res, 200, headlines()) : send(res, 404, { error: 'not_found' });
     if (!authed) return send(res, 401, { error: 'auth' });
 
     for (const [method, re, fn] of routes) {

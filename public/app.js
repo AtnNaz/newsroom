@@ -1,5 +1,6 @@
 import { t as translate, LOCALES } from './i18n.js';
 import { PROVIDERS, providerById } from './providers.js';
+import { createDiscover } from './discover.js';
 
 const state = { lang: 'tr', session: null, status: null, settings: null, feed: { sort: 'score', category: '', q: '' } };
 const t = (k, v) => translate(state.lang, k, v);
@@ -129,7 +130,10 @@ function renderLogin(message = '') {
 
 const VIEWS = [
   ['today', '#/'],
+  ['week', '#/week'],
   ['feed', '#/feed'],
+  ['trends', '#/trends'],
+  ['ask', '#/ask'],
   ['saved', '#/saved'],
   ['sources', '#/sources'],
   ['settings', '#/settings'],
@@ -200,7 +204,7 @@ const providerLabel = (id) => (id === 'ollama' ? t('settings.providerLocal') : p
 
 function sourcesLine(item) {
   const n = (item.others?.length ?? 0) + 1;
-  return h('span', { class: 'meta' }, h('span', { class: 'meta-source' }, item.source?.title ?? item.source), ' · ', relTime(item.published), n > 1 ? h('span', { class: 'meta-count' }, ` · ${t('article.sources', { n })}`) : null);
+  return h('span', { class: 'meta' }, h('span', { class: 'meta-source' }, item.source?.title ?? item.source), ' · ', relTime(item.published), n > 1 ? h('span', { class: 'meta-count' }, ' · ', h('a', { href: `#/event/${item.id}`, onclick: () => $reader.close() }, t('article.sources', { n }))) : null);
 }
 
 function feedbackButtons(item, onChange) {
@@ -285,7 +289,7 @@ async function openReader(id, preview) {
       a.summary ? h('p', { class: 'reader-summary' }, a.summary) : null,
       a.tags?.length ? h('p', { class: 'tags' }, a.tags.map((tag) => h('span', { class: 'tag' }, tag))) : null,
       why,
-      h('p', {}, h('a', { class: 'btn', href: a.url, target: '_blank', rel: 'noopener noreferrer' }, t('article.original'), ' ', icon('ext'))),
+      h('p', { class: 'reader-links' }, h('a', { class: 'btn', href: a.url, target: '_blank', rel: 'noopener noreferrer' }, t('article.original'), ' ', icon('ext')), a.status === 'done' ? h('a', { class: 'btn', href: `#/event/${a.id}`, onclick: () => $reader.close() }, t('event.follow')) : null),
       a.others?.length
         ? h('section', { class: 'also' }, h('h2', { class: 'section-label' }, t('article.alsoAt')), h('ul', {}, a.others.map((o) => h('li', {}, h('a', { href: o.url, target: '_blank', rel: 'noopener noreferrer' }, o.source), ' — ', o.title))))
         : null,
@@ -724,6 +728,9 @@ async function viewSettings() {
   const modelControl = models.ok && models.models.length
     ? select('model', s.model, modelOptions(models.models, s.model))
     : h('input', { id: 'model', type: 'text', value: s.model, autocomplete: 'off', placeholder: t('settings.modelPick') });
+  const writerControl = models.ok && models.models.length
+    ? select('writerModel', s.writerModel, modelOptions(models.models, s.writerModel).map(([v, label]) => [v, v ? label : t('settings.writerSame')]))
+    : h('input', { id: 'writerModel', type: 'text', value: s.writerModel, autocomplete: 'off', placeholder: t('settings.writerSame') });
 
   const el = {
     language: select('language', s.language, [
@@ -737,13 +744,17 @@ async function viewSettings() {
     apiKey: h('input', { id: 'apiKey', type: 'password', value: '', autocomplete: 'new-password', placeholder: s.keysSet?.[provider.id] ? t('settings.apiKeySet') : '' }),
     dailyLimit: h('input', { id: 'dailyLimit', type: 'number', min: 0, max: 100000, step: 50, value: s.dailyLimit }),
     model: modelControl,
+    writerModel: writerControl,
     embedModel: select('embedModel', s.embedModel, modelOptions(models.local?.models ?? [], s.embedModel)),
     embedOnGpu: h('input', { id: 'embedOnGpu', type: 'checkbox', checked: s.embedOnGpu }),
     fetchMinutes: select('fetchMinutes', s.fetchMinutes, [15, 30, 60, 120, 240].map((n) => [n, n < 60 ? t('settings.minutes', { n }) : t('settings.hours', { n: n / 60 })])),
-    retentionDays: select('retentionDays', s.retentionDays, [7, 14, 30, 60, 90].map((n) => [n, t('settings.days', { n })])),
+    retentionDays: select('retentionDays', s.retentionDays, [7, 14, 30, 60, 90, 180, 365].map((n) => [n, t('settings.days', { n })])),
     digestEnabled: h('input', { id: 'digestEnabled', type: 'checkbox', checked: s.digestEnabled }),
     digestTime: h('input', { id: 'digestTime', type: 'time', value: s.digestTime, required: true }),
     digestSize: h('input', { id: 'digestSize', type: 'number', min: 5, max: 40, value: s.digestSize }),
+    weeklyEnabled: h('input', { id: 'weeklyEnabled', type: 'checkbox', checked: s.weeklyEnabled }),
+    weeklyDay: select('weeklyDay', s.weeklyDay, [1, 2, 3, 4, 5, 6, 0].map((d) => [d, new Date(2026, 0, 4 + d).toLocaleDateString(locale(), { weekday: 'long' })])),
+    publicHeadlines: h('input', { id: 'publicHeadlines', type: 'checkbox', checked: s.publicHeadlines }),
     emailEnabled: h('input', { id: 'emailEnabled', type: 'checkbox', checked: s.email.enabled }),
     provider: select('provider', providerOf(s.email.host), [
       ['gmail', 'Gmail'],
@@ -837,7 +848,7 @@ async function viewSettings() {
   el.aiProvider.addEventListener('change', async () => {
     const next = el.aiProvider.value;
     try {
-      await api('PUT', 'settings', { provider: next, model: next === s.provider ? s.model : '' });
+      await api('PUT', 'settings', { provider: next, ...(next === s.provider ? {} : { model: '', writerModel: '' }) });
       route();
     } catch (err) {
       toast(errText(err), 'error');
@@ -870,6 +881,7 @@ async function viewSettings() {
     ...(provider.key && el.apiKey.value.trim() ? { apiKeys: { [provider.id]: el.apiKey.value.trim() } } : {}),
     ...(provider.local ? {} : { dailyLimit: Number(el.dailyLimit.value) }),
     model: el.model.value.trim(),
+    writerModel: el.writerModel.value.trim(),
     embedModel: el.embedModel.value,
     embedOnGpu: el.embedOnGpu.checked,
     fetchMinutes: Number(el.fetchMinutes.value),
@@ -877,6 +889,9 @@ async function viewSettings() {
     digestEnabled: el.digestEnabled.checked,
     digestTime: el.digestTime.value,
     digestSize: Number(el.digestSize.value),
+    weeklyEnabled: el.weeklyEnabled.checked,
+    weeklyDay: Number(el.weeklyDay.value),
+    publicHeadlines: el.publicHeadlines.checked,
     email: { enabled: el.emailEnabled.checked, host: el.host.value.trim(), port: Number(el.port.value), security: el.security.value, user: el.user.value, pass: el.pass.value, from: el.from.value.trim(), to: el.to.value.trim() || (el.provider.value !== 'custom' ? el.user.value.trim() : '') },
   });
 
@@ -935,6 +950,7 @@ async function viewSettings() {
       keyField,
       providerLine,
       field('model', t('settings.modelName'), el.model, t('settings.modelHint')),
+      field('writerModel', t('settings.writerModel'), el.writerModel, t('settings.writerHint')),
       provider.local ? null : field('dailyLimit', t('settings.dailyLimit'), el.dailyLimit, t('settings.dailyLimitHint', { n: state.status?.analyzedToday ?? 0 })),
       field('embedModel', provider.local ? t('settings.embedModel') : t('settings.embedLocal'), el.embedModel, t('settings.embedHint')),
       h('label', { class: 'check' }, el.embedOnGpu, t('settings.embedOnGpu')),
@@ -950,6 +966,8 @@ async function viewSettings() {
       h('label', { class: 'check' }, el.digestEnabled, t('settings.digestEnabled')),
       h('div', { class: 'row-fields' }, field('digestTime', t('settings.digestTime'), el.digestTime), field('digestSize', t('settings.digestSize'), el.digestSize)),
     ),
+    h('fieldset', {}, h('legend', {}, t('settings.weekly')), h('label', { class: 'check' }, el.weeklyEnabled, t('settings.weeklyEnabled')), field('weeklyDay', t('settings.weeklyDay'), el.weeklyDay, t('settings.weeklyHint'))),
+    h('fieldset', {}, h('legend', {}, t('settings.sharing')), h('label', { class: 'check' }, el.publicHeadlines, t('settings.publicHeadlines')), h('p', { class: 'hint' }, t('settings.publicHeadlinesHint'))),
     h(
       'fieldset',
       {},
@@ -990,6 +1008,8 @@ async function viewSettings() {
   return [statsSection, form, h('p', { class: 'muted small about' }, `Newsroom v${state.session.version} · `, h('a', { href: 'https://github.com/AtnNaz/newsroom', target: '_blank', rel: 'noopener noreferrer' }, 'GitHub'))];
 }
 
+const discover = createDiscover({ h, t, api, state, thumb, toast, errText, openReader, relTime, dayDate, locale, refresh: () => route() });
+
 let routeSeq = 0;
 let lastView = null;
 async function route() {
@@ -998,19 +1018,24 @@ async function route() {
   const [view, arg] = hash.split('/');
   const seq = ++routeSeq;
   if (view !== 'settings') clearInterval(statsTimer);
-  const key = view === 'day' || view === 'article' || !view ? 'today' : view;
+  const key = view === 'day' || view === 'article' || !view ? 'today' : view === 'event' ? 'trends' : view;
+  discover.leave();
   setActiveNav(key);
   $main.replaceChildren(h('p', { class: 'muted pad' }, t('common.loading')));
   try {
     let content;
     if (view === 'feed' || view === 'saved') content = await viewList(view);
+    else if (view === 'week') content = await discover.week(/^\d{4}-\d{2}-\d{2}$/.test(arg ?? '') ? arg : null);
+    else if (view === 'trends') content = await discover.trends();
+    else if (view === 'ask') content = await discover.ask();
+    else if (view === 'event' && /^\d+$/.test(arg ?? '')) content = await discover.event(Number(arg));
     else if (view === 'sources') content = await viewSources();
     else if (view === 'settings') content = await viewSettings();
     else if (view === 'day' && /^\d{4}-\d{2}-\d{2}$/.test(arg ?? '')) content = await viewToday(arg);
     else content = await viewToday();
     if (seq !== routeSeq) return;
     $main.replaceChildren(...[content].flat().filter(Boolean));
-    if (view !== lastView) window.scrollTo(0, 0);
+    if (view !== lastView || view === 'event') window.scrollTo(0, 0);
     lastView = view;
     if (view === 'article' && /^\d+$/.test(arg ?? '')) openReader(Number(arg));
   } catch (err) {
